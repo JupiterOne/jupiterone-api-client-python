@@ -57,21 +57,12 @@ class TestAlertRuleMethods:
 
     @patch('requests.Session.post')
     def test_get_alert_rule_details_found(self, mock_post):
-        """Test get_alert_rule_details method - rule found"""
-        # Mock response with the target rule
+        """Test get_alert_rule_details method - rule found with a single by-id request"""
         mock_response = Mock()
+        mock_response.status_code = 200
         mock_response.json.return_value = {
             "data": {
-                "listRuleInstances": {
-                    "questionInstances": [
-                        {"id": "rule-1", "name": "Test Rule"},
-                        {"id": "rule-2", "name": "Test Rule 2"}
-                    ],
-                    "pageInfo": {
-                        "hasNextPage": False,
-                        "endCursor": None
-                    }
-                }
+                "questionRuleInstance": {"id": "rule-1", "name": "Test Rule", "deleted": False}
             }
         }
         mock_post.return_value = mock_response
@@ -80,30 +71,97 @@ class TestAlertRuleMethods:
 
         assert result["id"] == "rule-1"
         assert result["name"] == "Test Rule"
+        assert mock_post.call_count == 1
+        payload = mock_post.call_args.kwargs["json"]
+        assert "questionRuleInstance(id: $id)" in payload["query"]
+        assert payload["variables"] == {"id": "rule-1"}
 
     @patch('requests.Session.post')
     def test_get_alert_rule_details_not_found(self, mock_post):
-        """Test get_alert_rule_details method - rule not found"""
-        # Mock response without the target rule
+        """Test get_alert_rule_details method - API reports the rule does not exist"""
         mock_response = Mock()
+        mock_response.status_code = 200
         mock_response.json.return_value = {
-            "data": {
-                "listRuleInstances": {
-                    "questionInstances": [
-                        {"id": "rule-1", "name": "Test Rule"}
-                    ],
-                    "pageInfo": {
-                        "hasNextPage": False,
-                        "endCursor": None
-                    }
+            "data": None,
+            "errors": [
+                {
+                    "message": "Rule instance does not exist",
+                    "extensions": {"code": "NOT_FOUND"},
                 }
-            }
+            ],
         }
         mock_post.return_value = mock_response
 
         result = self.client.get_alert_rule_details(rule_id="nonexistent-rule")
 
         assert result == "Alert Rule not found for provided ID in configured J1 Account"
+
+    @patch('requests.Session.post')
+    def test_get_alert_rule_details_deleted(self, mock_post):
+        """Test get_alert_rule_details method - deleted rule is reported as not found"""
+        mock_response = Mock()
+        mock_response.status_code = 200
+        mock_response.json.return_value = {
+            "data": {"questionRuleInstance": {"id": "rule-1", "deleted": True}}
+        }
+        mock_post.return_value = mock_response
+
+        result = self.client.get_alert_rule_details(rule_id="rule-1")
+
+        assert result == "Alert Rule not found for provided ID in configured J1 Account"
+
+    @patch('requests.Session.post')
+    def test_get_alert_rule_details_other_error_raises(self, mock_post):
+        """Test get_alert_rule_details method - errors other than not-found still raise"""
+        mock_response = Mock()
+        mock_response.status_code = 200
+        mock_response.json.return_value = {
+            "data": None,
+            "errors": [{"message": "Forbidden", "extensions": {"code": "FORBIDDEN"}}],
+        }
+        mock_post.return_value = mock_response
+
+        with pytest.raises(JupiterOneApiError):
+            self.client.get_alert_rule_details(rule_id="rule-1")
+
+    @patch('requests.Session.post')
+    def test_get_alert_rule_details_not_found_by_code(self, mock_post):
+        """Test get_alert_rule_details method - NOT_FOUND on questionRuleInstance is not found"""
+        mock_response = Mock()
+        mock_response.status_code = 200
+        mock_response.json.return_value = {
+            "data": None,
+            "errors": [
+                {
+                    "message": "Not found",
+                    "path": ["questionRuleInstance"],
+                    "extensions": {"code": "NOT_FOUND"},
+                }
+            ],
+        }
+        mock_post.return_value = mock_response
+
+        result = self.client.get_alert_rule_details(rule_id="rule-1")
+
+        assert result == "Alert Rule not found for provided ID in configured J1 Account"
+
+    @patch('jupiterone.client.JupiterOneClient.get_alert_rule_details')
+    def test_update_alert_rule_not_found_raises(self, mock_get_details):
+        """Test update_alert_rule method - unknown rule raises a client error"""
+        from jupiterone.errors import JupiterOneClientError
+
+        mock_get_details.return_value = "Alert Rule not found for provided ID in configured J1 Account"
+
+        with pytest.raises(JupiterOneClientError):
+            self.client.update_alert_rule(rule_id="missing", name="x")
+
+    @patch('requests.Session.post')
+    def test_get_alert_rule_details_without_id(self, mock_post):
+        """Test get_alert_rule_details method - no id makes no request"""
+        result = self.client.get_alert_rule_details()
+
+        assert result == "Alert Rule not found for provided ID in configured J1 Account"
+        mock_post.assert_not_called()
 
     @patch('jupiterone.client.JupiterOneClient._execute_query')
     def test_create_alert_rule_basic(self, mock_execute_query):
