@@ -70,7 +70,7 @@ class JupiterOneClient:
 
     # pylint: disable=too-many-instance-attributes
 
-    SDK_VERSION: str = "2.3.0"
+    SDK_VERSION: str = "2.4.1"
     DEFAULT_URL: str = "https://graphql.us.jupiterone.io"
     SYNC_API_URL: str = "https://api.us.jupiterone.io"
 
