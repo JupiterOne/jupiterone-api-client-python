@@ -713,6 +713,59 @@ LIST_RULE_INSTANCES = """
       __typename
     }
 """
+GET_RULE_INSTANCE = """
+    query questionRuleInstance($id: ID!) {
+      questionRuleInstance(id: $id) {
+        ...RuleInstanceFields
+        __typename
+      }
+    }
+
+    fragment RuleInstanceFields on QuestionRuleInstance {
+      id
+      accountId
+      name
+      description
+      version
+      lastEvaluationStartOn
+      lastEvaluationEndOn
+      evaluationStep
+      specVersion
+      notifyOnFailure
+      triggerActionsOnNewEntitiesOnly
+      pollingInterval
+      templates
+      outputs
+      question {
+        queries {
+          query
+          name
+          version
+          includeDeleted
+          __typename
+        }
+        __typename
+      }
+      questionId
+      latest
+      deleted
+      type
+      operations {
+        when
+        actions
+        __typename
+      }
+      latestAlertId
+      latestAlertIsActive
+      state {
+        actions
+        __typename
+      }
+      tags
+      remediationSteps
+      __typename
+    }
+"""
 CREATE_RULE_INSTANCE = """
     mutation createInlineQuestionRuleInstance($instance: CreateInlineQuestionRuleInstanceInput!) {
       createInlineQuestionRuleInstance(instance: $instance) {
