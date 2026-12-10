@@ -1415,13 +1415,19 @@ class JupiterOneClient:
             raise
 
         item = (response.get("data") or {}).get("questionRuleInstance")
-        if not item or item.get("deleted"):
+        # The list query only returned active QUESTION rules, so keep treating
+        # deleted and REPORT rules as not found.
+        if not item or item.get("deleted") or item.get("type") not in (None, "QUESTION"):
             return not_found
         return item
 
     @staticmethod
     def _is_rule_not_found_error(error: JupiterOneApiError) -> bool:
-        """True when the API reports the requested rule instance does not exist"""
+        """True when the API reports the rule does not exist or is not readable.
+
+        The list query silently left out rules the caller can't read, so a
+        FORBIDDEN on this rule keeps returning not found, as it did before.
+        """
         errors = error.args[0] if error.args else None
         if not isinstance(errors, list):
             return False
@@ -1431,7 +1437,7 @@ class JupiterOneClient:
             if "Rule instance does not exist" in str(err.get("message", "")):
                 return True
             code = (err.get("extensions") or {}).get("code")
-            if code == "NOT_FOUND" and err.get("path") == ["questionRuleInstance"]:
+            if code in ("NOT_FOUND", "FORBIDDEN") and err.get("path") == ["questionRuleInstance"]:
                 return True
         return False
 
