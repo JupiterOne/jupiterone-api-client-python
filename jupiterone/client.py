@@ -41,6 +41,7 @@ from jupiterone.constants import (
     GET_SMARTCLASS_DETAILS,
     J1QL_FROM_NATURAL_LANGUAGE,
     LIST_RULE_INSTANCES,
+    GET_RULE_INSTANCE,
     CREATE_RULE_INSTANCE,
     DELETE_RULE_INSTANCE,
     UPDATE_RULE_INSTANCE,
@@ -1397,38 +1398,48 @@ class JupiterOneClient:
 
     def get_alert_rule_details(self, rule_id: Optional[str] = None) -> Dict[str, Any]:
         """Get details of a single defined Alert Rule configured in J1 account"""
-        results = []
+        not_found = "Alert Rule not found for provided ID in configured J1 Account"
+        if not rule_id:
+            return not_found
 
-        data = {"query": LIST_RULE_INSTANCES, "flags": {"variableResultSize": True}}
+        # Fetch the one rule by id. Listing every rule to find one costs a
+        # request per page for each call, which makes bulk updates in large
+        # accounts hit the API rate limit.
+        try:
+            response = self._execute_query(
+                GET_RULE_INSTANCE, variables={"id": rule_id}
+            )
+        except JupiterOneApiError as e:
+            if self._is_rule_not_found_error(e):
+                return not_found
+            raise
 
-        r = self.session.post(
-            url=self.graphql_url, headers=self.headers, json=data, timeout=60
-        ).json()
-        results.extend(r["data"]["listRuleInstances"]["questionInstances"])
+        item = (response.get("data") or {}).get("questionRuleInstance")
+        # The list query only returned active QUESTION rules, so keep treating
+        # deleted and REPORT rules as not found.
+        if not item or item.get("deleted") or item.get("type") not in (None, "QUESTION"):
+            return not_found
+        return item
 
-        while r["data"]["listRuleInstances"]["pageInfo"]["hasNextPage"] == True:
+    @staticmethod
+    def _is_rule_not_found_error(error: JupiterOneApiError) -> bool:
+        """True when the API reports the rule does not exist or is not readable.
 
-            cursor = r["data"]["listRuleInstances"]["pageInfo"]["endCursor"]
-
-            # cursor query until last page fetched
-            data = {
-                "query": LIST_RULE_INSTANCES,
-                "variables": {"cursor": cursor},
-                "flags": {"variableResultSize": True},
-            }
-
-            r = self.session.post(
-                url=self.graphql_url, headers=self.headers, json=data, timeout=60
-            ).json()
-            results.extend(r["data"]["listRuleInstances"]["questionInstances"])
-
-        # pick result out of list of results by 'id' key
-        item = next((item for item in results if item["id"] == rule_id), None)
-
-        if item:
-            return item
-        else:
-            return "Alert Rule not found for provided ID in configured J1 Account"
+        The list query silently left out rules the caller can't read, so a
+        FORBIDDEN on this rule keeps returning not found, as it did before.
+        """
+        errors = error.args[0] if error.args else None
+        if not isinstance(errors, list):
+            return False
+        for err in errors:
+            if not isinstance(err, dict):
+                continue
+            if "Rule instance does not exist" in str(err.get("message", "")):
+                return True
+            code = (err.get("extensions") or {}).get("code")
+            if code in ("NOT_FOUND", "FORBIDDEN") and err.get("path") == ["questionRuleInstance"]:
+                return True
+        return False
 
     def create_alert_rule(
         self,
@@ -1535,6 +1546,10 @@ class JupiterOneClient:
         """Update Alert Rule Configuration in J1 account"""
         # fetch existing alert rule
         alert_rule_config = self.get_alert_rule_details(rule_id)
+        if not isinstance(alert_rule_config, dict):
+            raise JupiterOneClientError(
+                f"Alert Rule {rule_id} not found in configured J1 Account"
+            )
 
         # increment rule config version
         rule_version = alert_rule_config["version"] + 1
